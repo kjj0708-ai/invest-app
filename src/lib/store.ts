@@ -102,22 +102,25 @@ export const useStore = create<AppState>((set, get) => ({
 
   refreshPrice: async (ticker) => {
     try {
-      const res = await fetch(`/api/price?ticker=${encodeURIComponent(ticker)}`);
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.price) {
-        await db.priceCache.put({
-          ticker,
-          currentPrice: data.price,
-          currency: data.currency ?? 'KRW',
-          lastUpdated: new Date().toISOString(),
-        });
-        // 해당 종목을 보유한 계좌 summary 갱신
-        const { accounts } = get();
-        for (const account of accounts) {
-          const trades = await db.trades.where({ accountId: account.id!, ticker }).first();
-          if (trades) await get().loadSummary(account.id!);
-        }
+      // Yahoo Finance를 CORS 프록시 없이 직접 호출
+      const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=1d&range=1d`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('fetch failed');
+      const json = await res.json();
+      const meta = json?.chart?.result?.[0]?.meta;
+      if (!meta) throw new Error('no data');
+      const price: number = meta.regularMarketPrice ?? meta.previousClose;
+      const currency: string = meta.currency ?? 'KRW';
+      await db.priceCache.put({
+        ticker,
+        currentPrice: price,
+        currency: currency as 'KRW' | 'USD',
+        lastUpdated: new Date().toISOString(),
+      });
+      const { accounts } = get();
+      for (const account of accounts) {
+        const trade = await db.trades.where('accountId').equals(account.id!).filter(t => t.ticker === ticker).first();
+        if (trade) await get().loadSummary(account.id!);
       }
     } catch {}
   },

@@ -10,7 +10,7 @@ export default function AccountCard({ summary }: { summary: AccountSummary }) {
   const typeColor = ACCOUNT_TYPE_COLORS[account.type] ?? ACCOUNT_TYPE_COLORS['커스텀'];
 
   return (
-    <Link href={`/account/${account.id}`} className="block">
+    <Link href={`/account?id=${account.id}`} className="block">
       <div className="bg-white rounded-2xl border border-slate-200 p-5 hover:shadow-md transition-shadow">
         <div className="flex items-start justify-between mb-4">
           <div>
