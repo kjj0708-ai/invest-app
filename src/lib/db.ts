@@ -1,4 +1,9 @@
-import Dexie, { type Table } from 'dexie';
+import {
+  collection, doc, addDoc, updateDoc, deleteDoc,
+  getDocs, query, where, orderBy, setDoc, getDoc,
+  serverTimestamp, Timestamp,
+} from 'firebase/firestore';
+import { db } from './firebase';
 
 export type AccountType = '연금저축' | 'IRP' | 'ISA' | '일반' | '커스텀';
 export type Currency = 'KRW' | 'USD';
@@ -6,18 +11,19 @@ export type CashFlowType = 'deposit' | 'withdrawal' | 'dividend';
 export type TradeType = 'buy' | 'sell';
 
 export interface Account {
-  id?: number;
+  id?: string;
   name: string;
   type: AccountType;
   broker: string;
   currency: Currency;
   isActive: boolean;
   createdAt: string;
+  order: number;
 }
 
 export interface CashFlow {
-  id?: number;
-  accountId: number;
+  id?: string;
+  accountId: string;
   type: CashFlowType;
   amount: number;
   date: string;
@@ -25,8 +31,8 @@ export interface CashFlow {
 }
 
 export interface Trade {
-  id?: number;
-  accountId: number;
+  id?: string;
+  accountId: string;
   ticker: string;
   name: string;
   tradeType: TradeType;
@@ -36,7 +42,7 @@ export interface Trade {
   tax: number;
   date: string;
   memo: string;
-  exchangeRate: number; // 거래일 환율 (KRW 계좌는 1)
+  exchangeRate: number;
 }
 
 export interface PriceCache {
@@ -46,70 +52,144 @@ export interface PriceCache {
   lastUpdated: string;
 }
 
-export class InvestDB extends Dexie {
-  accounts!: Table<Account, number>;
-  cashFlows!: Table<CashFlow, number>;
-  trades!: Table<Trade, number>;
-  priceCache!: Table<PriceCache, string>;
+// ────────────────────────────────────────────────────────────
+// Firestore path helpers
+// ────────────────────────────────────────────────────────────
+const userRef = (uid: string) => doc(db, 'users', uid);
+const accountsCol = (uid: string) => collection(db, 'users', uid, 'accounts');
+const cashFlowsCol = (uid: string) => collection(db, 'users', uid, 'cashFlows');
+const tradesCol = (uid: string) => collection(db, 'users', uid, 'trades');
+const priceCacheCol = (uid: string) => collection(db, 'users', uid, 'priceCache');
 
-  constructor() {
-    super('InvestTrackerDB');
-    this.version(1).stores({
-      accounts: '++id, type, isActive',
-      cashFlows: '++id, accountId, type, date',
-      trades: '++id, accountId, ticker, tradeType, date',
-      priceCache: 'ticker, lastUpdated',
-    });
+// ────────────────────────────────────────────────────────────
+// Accounts
+// ────────────────────────────────────────────────────────────
+export async function getAccounts(uid: string): Promise<Account[]> {
+  const snap = await getDocs(query(accountsCol(uid), where('isActive', '==', true), orderBy('order')));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as Account));
+}
+
+export async function addAccount(uid: string, data: Omit<Account, 'id'>): Promise<string> {
+  const ref = await addDoc(accountsCol(uid), data);
+  return ref.id;
+}
+
+export async function updateAccount(uid: string, id: string, data: Partial<Account>) {
+  await updateDoc(doc(accountsCol(uid), id), data);
+}
+
+export async function deleteAccount(uid: string, id: string) {
+  await updateDoc(doc(accountsCol(uid), id), { isActive: false });
+}
+
+// ────────────────────────────────────────────────────────────
+// CashFlows
+// ────────────────────────────────────────────────────────────
+export async function getCashFlows(uid: string, accountId: string): Promise<CashFlow[]> {
+  const snap = await getDocs(query(cashFlowsCol(uid), where('accountId', '==', accountId), orderBy('date', 'desc')));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as CashFlow));
+}
+
+export async function addCashFlow(uid: string, data: Omit<CashFlow, 'id'>): Promise<string> {
+  const ref = await addDoc(cashFlowsCol(uid), data);
+  return ref.id;
+}
+
+export async function deleteCashFlow(uid: string, id: string) {
+  await deleteDoc(doc(cashFlowsCol(uid), id));
+}
+
+// ────────────────────────────────────────────────────────────
+// Trades
+// ────────────────────────────────────────────────────────────
+export async function getTrades(uid: string, accountId: string): Promise<Trade[]> {
+  const snap = await getDocs(query(tradesCol(uid), where('accountId', '==', accountId), orderBy('date')));
+  return snap.docs.map(d => ({ id: d.id, ...d.data() } as Trade));
+}
+
+export async function addTrade(uid: string, data: Omit<Trade, 'id'>): Promise<string> {
+  const ref = await addDoc(tradesCol(uid), data);
+  return ref.id;
+}
+
+export async function deleteTrade(uid: string, id: string) {
+  await deleteDoc(doc(tradesCol(uid), id));
+}
+
+// ────────────────────────────────────────────────────────────
+// Price Cache
+// ────────────────────────────────────────────────────────────
+export async function getPriceCache(uid: string, ticker: string): Promise<PriceCache | null> {
+  const snap = await getDoc(doc(priceCacheCol(uid), ticker));
+  return snap.exists() ? (snap.data() as PriceCache) : null;
+}
+
+export async function setPriceCache(uid: string, data: PriceCache) {
+  await setDoc(doc(priceCacheCol(uid), data.ticker), data);
+}
+
+// ────────────────────────────────────────────────────────────
+// Default accounts seed
+// ────────────────────────────────────────────────────────────
+export async function seedDefaultAccounts(uid: string) {
+  const existing = await getAccounts(uid);
+  if (existing.length > 0) return;
+
+  const defaults: Omit<Account, 'id'>[] = [
+    { name: '연금저축', type: '연금저축', broker: '', currency: 'KRW', isActive: true, createdAt: new Date().toISOString(), order: 0 },
+    { name: 'IRP', type: 'IRP', broker: '', currency: 'KRW', isActive: true, createdAt: new Date().toISOString(), order: 1 },
+    { name: 'ISA', type: 'ISA', broker: '', currency: 'KRW', isActive: true, createdAt: new Date().toISOString(), order: 2 },
+    { name: '일반주식계좌', type: '일반', broker: '', currency: 'KRW', isActive: true, createdAt: new Date().toISOString(), order: 3 },
+  ];
+
+  for (const d of defaults) {
+    await addAccount(uid, d);
   }
 }
 
-export const db = new InvestDB();
-
-// 이동평균법으로 보유 종목 계산
+// ────────────────────────────────────────────────────────────
+// Account Summary 계산 (이동평균법)
+// ────────────────────────────────────────────────────────────
 export interface Holding {
-  accountId: number;
+  accountId: string;
   ticker: string;
   name: string;
   quantity: number;
-  avgPrice: number; // 이동평균 매입단가
+  avgPrice: number;
   currentPrice: number;
   currency: Currency;
   exchangeRate: number;
-  evaluationAmount: number; // 평가금액 (KRW 환산)
-  purchaseAmount: number;   // 매입금액 (KRW 환산)
-  unrealizedPnL: number;    // 평가손익
+  evaluationAmount: number;
+  purchaseAmount: number;
+  unrealizedPnL: number;
   unrealizedPnLRate: number;
 }
 
 export interface AccountSummary {
   account: Account;
-  totalDeposited: number;  // 실입금액 (입금 - 출금)
-  cash: number;            // 예수금
+  totalDeposited: number;
+  cash: number;
   holdings: Holding[];
-  evaluationAmount: number; // 총 평가금액 (보유주식 + 예수금)
-  realizedPnL: number;     // 실현손익 누적
-  totalPnL: number;        // 총손익 (평가금액 - 실입금액)
-  totalPnLRate: number;    // 수익률
+  evaluationAmount: number;
+  realizedPnL: number;
+  totalPnL: number;
+  totalPnLRate: number;
 }
 
-export async function calcAccountSummary(accountId: number): Promise<AccountSummary> {
-  const account = await db.accounts.get(accountId);
-  if (!account) throw new Error('Account not found');
+export async function calcAccountSummary(uid: string, account: Account): Promise<AccountSummary> {
+  const [cashFlows, trades] = await Promise.all([
+    getCashFlows(uid, account.id!),
+    getTrades(uid, account.id!),
+  ]);
 
-  const cashFlows = await db.cashFlows.where('accountId').equals(accountId).toArray();
-  const trades = await db.trades.where('accountId').equals(accountId).sortBy('date');
-
-  // 실입금액: 입금 합계 - 출금 합계 (배당금 미포함)
   const totalDeposited = cashFlows.reduce((sum, cf) => {
     if (cf.type === 'deposit') return sum + cf.amount;
     if (cf.type === 'withdrawal') return sum - cf.amount;
-    return sum; // dividend 미포함
+    return sum;
   }, 0);
 
-  // 이동평균법으로 보유 종목 계산
   const holdingMap = new Map<string, { quantity: number; avgPrice: number; name: string; exchangeRate: number }>();
   let realizedPnL = 0;
-  let totalFeeAndTax = 0;
 
   for (const trade of trades) {
     const key = trade.ticker;
@@ -117,58 +197,36 @@ export async function calcAccountSummary(accountId: number): Promise<AccountSumm
 
     if (trade.tradeType === 'buy') {
       if (!existing || existing.quantity === 0) {
-        holdingMap.set(key, {
-          quantity: trade.quantity,
-          avgPrice: trade.price,
-          name: trade.name,
-          exchangeRate: trade.exchangeRate,
-        });
+        holdingMap.set(key, { quantity: trade.quantity, avgPrice: trade.price, name: trade.name, exchangeRate: trade.exchangeRate });
       } else {
         const totalQty = existing.quantity + trade.quantity;
-        const newAvgPrice =
-          (existing.avgPrice * existing.quantity + trade.price * trade.quantity) / totalQty;
-        holdingMap.set(key, {
-          quantity: totalQty,
-          avgPrice: newAvgPrice,
-          name: trade.name,
-          exchangeRate: trade.exchangeRate,
-        });
+        const newAvg = (existing.avgPrice * existing.quantity + trade.price * trade.quantity) / totalQty;
+        holdingMap.set(key, { quantity: totalQty, avgPrice: newAvg, name: trade.name, exchangeRate: trade.exchangeRate });
       }
-      totalFeeAndTax += trade.fee;
     } else {
-      // 매도
       if (existing && existing.quantity > 0) {
-        const pnl = (trade.price - existing.avgPrice) * trade.quantity;
-        realizedPnL += pnl * trade.exchangeRate;
-        totalFeeAndTax += trade.fee + trade.tax;
+        realizedPnL += (trade.price - existing.avgPrice) * trade.quantity * trade.exchangeRate;
         const newQty = existing.quantity - trade.quantity;
-        if (newQty <= 0) {
-          holdingMap.delete(key);
-        } else {
-          holdingMap.set(key, { ...existing, quantity: newQty });
-        }
+        if (newQty <= 0) holdingMap.delete(key);
+        else holdingMap.set(key, { ...existing, quantity: newQty });
       }
     }
   }
 
-  // 현재가 조회
   const holdings: Holding[] = [];
-  let totalEvaluationFromStocks = 0;
-  let totalPurchaseAmount = 0;
+  let totalEvalFromStocks = 0;
 
   for (const [ticker, h] of holdingMap.entries()) {
     if (h.quantity <= 0) continue;
-    const cached = await db.priceCache.get(ticker);
+    const cached = await getPriceCache(uid, ticker);
     const currentPrice = cached?.currentPrice ?? h.avgPrice;
-    const exchangeRate = cached ? (account.currency === 'KRW' ? 1 : h.exchangeRate) : h.exchangeRate;
-
-    const evaluationAmount = h.quantity * currentPrice * exchangeRate;
+    const exRate = account.currency === 'KRW' ? h.exchangeRate : 1;
+    const evaluationAmount = h.quantity * currentPrice * exRate;
     const purchaseAmount = h.quantity * h.avgPrice * h.exchangeRate;
     const unrealizedPnL = evaluationAmount - purchaseAmount;
-    const unrealizedPnLRate = purchaseAmount > 0 ? (unrealizedPnL / purchaseAmount) * 100 : 0;
 
     holdings.push({
-      accountId,
+      accountId: account.id!,
       ticker,
       name: h.name,
       quantity: h.quantity,
@@ -179,39 +237,23 @@ export async function calcAccountSummary(accountId: number): Promise<AccountSumm
       evaluationAmount,
       purchaseAmount,
       unrealizedPnL,
-      unrealizedPnLRate,
+      unrealizedPnLRate: purchaseAmount > 0 ? (unrealizedPnL / purchaseAmount) * 100 : 0,
     });
 
-    totalEvaluationFromStocks += evaluationAmount;
-    totalPurchaseAmount += purchaseAmount;
+    totalEvalFromStocks += evaluationAmount;
   }
 
-  // 예수금 = 입금 + 매도금액 - 매수금액 - 수수료/세금
-  const totalBuyAmount = trades
-    .filter(t => t.tradeType === 'buy')
-    .reduce((s, t) => s + t.price * t.quantity * t.exchangeRate + t.fee, 0);
-  const totalSellAmount = trades
-    .filter(t => t.tradeType === 'sell')
-    .reduce((s, t) => s + t.price * t.quantity * t.exchangeRate - t.fee - t.tax, 0);
+  const totalBuy = trades.filter(t => t.tradeType === 'buy').reduce((s, t) => s + t.price * t.quantity * t.exchangeRate + t.fee, 0);
+  const totalSell = trades.filter(t => t.tradeType === 'sell').reduce((s, t) => s + t.price * t.quantity * t.exchangeRate - t.fee - t.tax, 0);
   const totalCashIn = cashFlows.reduce((s, cf) => {
     if (cf.type === 'deposit' || cf.type === 'dividend') return s + cf.amount;
     if (cf.type === 'withdrawal') return s - cf.amount;
     return s;
   }, 0);
-  const cash = totalCashIn - totalBuyAmount + totalSellAmount;
-
-  const evaluationAmount = totalEvaluationFromStocks + cash;
+  const cash = totalCashIn - totalBuy + totalSell;
+  const evaluationAmount = totalEvalFromStocks + cash;
   const totalPnL = evaluationAmount - totalDeposited;
   const totalPnLRate = totalDeposited > 0 ? (totalPnL / totalDeposited) * 100 : 0;
 
-  return {
-    account,
-    totalDeposited,
-    cash,
-    holdings,
-    evaluationAmount,
-    realizedPnL,
-    totalPnL,
-    totalPnLRate,
-  };
+  return { account, totalDeposited, cash, holdings, evaluationAmount, realizedPnL, totalPnL, totalPnLRate };
 }

@@ -3,10 +3,12 @@
 import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useStore } from '@/lib/store';
-import { db, CashFlow, Trade } from '@/lib/db';
+import { useAuth } from '@/lib/auth';
+import { getCashFlows, getTrades, CashFlow, Trade } from '@/lib/db';
 import AppShell from '@/components/AppShell';
 import CashFlowModal from '@/components/CashFlowModal';
 import TradeModal from '@/components/TradeModal';
+import LoginScreen from '@/components/LoginScreen';
 import { formatKRW, formatRate, formatNumber, pnlColor, ACCOUNT_TYPE_COLORS } from '@/lib/utils';
 import { ArrowLeft, Plus, Trash2, RefreshCw, TrendingUp, TrendingDown } from 'lucide-react';
 import dayjs from 'dayjs';
@@ -16,8 +18,8 @@ type Tab = 'holdings' | 'cashflow' | 'trades';
 function AccountDetail() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const accountId = parseInt(searchParams.get('id') ?? '0');
-
+  const accountId = searchParams.get('id') ?? '';
+  const { user } = useAuth();
   const { summaries, loadSummary, deleteCashFlow, deleteTrade, refreshPrice } = useStore();
   const summary = summaries[accountId];
 
@@ -30,27 +32,28 @@ function AccountDetail() {
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    if (!accountId) return;
+    if (!accountId || !user) return;
     loadSummary(accountId);
     loadHistory();
-  }, [accountId]);
+  }, [accountId, user]);
 
   const loadHistory = async () => {
+    if (!user || !accountId) return;
     const [cf, tr] = await Promise.all([
-      db.cashFlows.where('accountId').equals(accountId).reverse().sortBy('date'),
-      db.trades.where('accountId').equals(accountId).reverse().sortBy('date'),
+      getCashFlows(user.uid, accountId),
+      getTrades(user.uid, accountId),
     ]);
     setCashFlows(cf);
-    setTrades(tr);
+    setTrades(tr.reverse());
   };
 
-  const handleDeleteCashFlow = async (cfId: number) => {
+  const handleDeleteCashFlow = async (cfId: string) => {
     if (!confirm('삭제할까요?')) return;
     await deleteCashFlow(cfId, accountId);
     await loadHistory();
   };
 
-  const handleDeleteTrade = async (tradeId: number) => {
+  const handleDeleteTrade = async (tradeId: string) => {
     if (!confirm('삭제할까요?')) return;
     await deleteTrade(tradeId, accountId);
     await loadHistory();
@@ -241,6 +244,9 @@ function AccountDetail() {
 }
 
 export default function AccountPage() {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="min-h-screen flex items-center justify-center"><div className="text-slate-400 text-sm">불러오는 중...</div></div>;
+  if (!user) return <LoginScreen />;
   return (
     <Suspense fallback={<div className="text-center py-16 text-slate-400">불러오는 중...</div>}>
       <AccountDetail />

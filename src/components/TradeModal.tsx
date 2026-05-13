@@ -7,7 +7,7 @@ import { X } from 'lucide-react';
 import dayjs from 'dayjs';
 
 interface Props {
-  accountId: number;
+  accountId: string;
   defaultType?: TradeType;
   onClose: () => void;
 }

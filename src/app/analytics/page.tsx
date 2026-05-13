@@ -2,7 +2,9 @@
 
 import { useEffect } from 'react';
 import { useStore } from '@/lib/store';
+import { useAuth } from '@/lib/auth';
 import AppShell from '@/components/AppShell';
+import LoginScreen from '@/components/LoginScreen';
 import { formatKRW, formatRate, pnlColor, rateColor, ACCOUNT_TYPE_COLORS } from '@/lib/utils';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend,
@@ -11,18 +13,14 @@ import {
 const COLORS = ['#6366f1', '#22c55e', '#f59e0b', '#ef4444', '#3b82f6', '#8b5cf6'];
 
 export default function AnalyticsPage() {
+  const { user, loading } = useAuth();
   const { accounts, summaries, loadAccounts, loadAllSummaries } = useStore();
 
-  useEffect(() => {
-    async function init() {
-      await loadAccounts();
-    }
-    init();
-  }, []);
+  useEffect(() => { if (user) loadAccounts(); }, [user]);
+  useEffect(() => { if (accounts.length > 0) loadAllSummaries(); }, [accounts.length]);
 
-  useEffect(() => {
-    if (accounts.length > 0) loadAllSummaries();
-  }, [accounts.length]);
+  if (loading) return <div className="min-h-screen flex items-center justify-center"><div className="text-slate-400 text-sm">불러오는 중...</div></div>;
+  if (!user) return <LoginScreen />;
 
   const summaryList = accounts
     .map(a => summaries[a.id!])
