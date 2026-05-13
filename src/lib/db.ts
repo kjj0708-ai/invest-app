@@ -1,7 +1,6 @@
 import {
   collection, doc, addDoc, updateDoc, deleteDoc,
-  getDocs, query, where, orderBy, setDoc, getDoc,
-  serverTimestamp, Timestamp,
+  getDocs, query, where, setDoc, getDoc,
 } from 'firebase/firestore';
 import { db } from './firebase';
 
@@ -65,8 +64,11 @@ const priceCacheCol = (uid: string) => collection(db, 'users', uid, 'priceCache'
 // Accounts
 // ────────────────────────────────────────────────────────────
 export async function getAccounts(uid: string): Promise<Account[]> {
-  const snap = await getDocs(query(accountsCol(uid), where('isActive', '==', true), orderBy('order')));
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as Account));
+  const snap = await getDocs(accountsCol(uid));
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as Account))
+    .filter(a => a.isActive)
+    .sort((a, b) => a.order - b.order);
 }
 
 export async function addAccount(uid: string, data: Omit<Account, 'id'>): Promise<string> {
@@ -86,8 +88,10 @@ export async function deleteAccount(uid: string, id: string) {
 // CashFlows
 // ────────────────────────────────────────────────────────────
 export async function getCashFlows(uid: string, accountId: string): Promise<CashFlow[]> {
-  const snap = await getDocs(query(cashFlowsCol(uid), where('accountId', '==', accountId), orderBy('date', 'desc')));
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as CashFlow));
+  const snap = await getDocs(query(cashFlowsCol(uid), where('accountId', '==', accountId)));
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as CashFlow))
+    .sort((a, b) => b.date.localeCompare(a.date));
 }
 
 export async function addCashFlow(uid: string, data: Omit<CashFlow, 'id'>): Promise<string> {
@@ -103,8 +107,10 @@ export async function deleteCashFlow(uid: string, id: string) {
 // Trades
 // ────────────────────────────────────────────────────────────
 export async function getTrades(uid: string, accountId: string): Promise<Trade[]> {
-  const snap = await getDocs(query(tradesCol(uid), where('accountId', '==', accountId), orderBy('date')));
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as Trade));
+  const snap = await getDocs(query(tradesCol(uid), where('accountId', '==', accountId)));
+  return snap.docs
+    .map(d => ({ id: d.id, ...d.data() } as Trade))
+    .sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export async function addTrade(uid: string, data: Omit<Trade, 'id'>): Promise<string> {
